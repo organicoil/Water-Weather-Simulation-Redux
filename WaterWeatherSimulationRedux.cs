@@ -22,6 +22,17 @@ public class ModConfig
     public bool FixSnowAccum { get; set; } = true;
     public bool RespectSnowAccum { get; set; } = true;
 
+    public override string ToString()
+    {
+        return $"FreezingTemperature = {FreezingTemperature}"
+               + $", MeltingTemperature = {MeltingTemperature}"
+               + $", MeasurementType = '{MeasurementType}'"
+               + $", AverageIntervalHours = {AverageIntervalHours}"
+               + $", SpecificHour = {SpecificHour}"
+               + $", FixSnowAccum = {FixSnowAccum}"
+               + $", RespectSnowAccum = {RespectSnowAccum}";
+    }
+
 }
 
 //TODO: Add snow on top of ice (if sufficient rainfall)
@@ -111,7 +122,7 @@ public class WaterWeatherSimulationRedux : ModSystem
         // Always save to file so that newly added properties are added to the file
         api.StoreModConfig(config, CONFIG_FILE_NAME);
 
-        LOG.Debug($"[WWSR] Config loaded and saved to file ('{CONFIG_FILE_NAME}')");
+        LOG.Debug($"[WWSR] Config loaded and saved to file ('{CONFIG_FILE_NAME}'). Values: {config}");
     }
 
     // The base game has a bug with "snowAccum" config being stored as a string instead of a boolean
@@ -131,7 +142,7 @@ public class WaterWeatherSimulationRedux : ModSystem
         if (snowAccumConfig == null)
         {
             string snowAccumStr = api.World.Config.GetString("snowAccum");
-            snowAccum = snowAccumStr?.ToLower().Equals("true") ?? false; // This seems more in line with how bool configs are handled by the game then bool.TryParse
+            snowAccum = snowAccumStr?.ToLowerInvariant().Equals("true") ?? false; // This seems more in line with how bool configs are handled by the game then bool.TryParse
 
             LOG.Debug($"[WWSR] Setting snowAccum config to '{snowAccum}' (as boolean)");
             api.World.Config.SetBool("snowAccum", snowAccum);
@@ -145,6 +156,8 @@ public class WaterWeatherSimulationRedux : ModSystem
         GlobalConstants.MeltingFreezingEnabled = snowAccum;
 
         LOG.Debug("[WWSR] snowAccum config fix applied");
+
+        GetDebugSnowAccumInfo(api);
     }
 
     public override void StartServerSide(ICoreServerAPI api)
@@ -178,39 +191,109 @@ public class WaterWeatherSimulationRedux : ModSystem
     {
         api.ChatCommands
            .Create("wwsrconfig")
-           .WithAlias("wwsrc")
+           .WithDescription("Mod: Water Weather Simulation Redux\n\nReturns current mod config values")
            .RequiresPrivilege(Privilege.controlserver)
-           .HandleWith(_ => TextCommandResult.Success(GetConfigInfo()));
+           .HandleWith(_ => TextCommandResult.Success(GetDebugConfigInfo()));
 
         api.ChatCommands
-           .Create("wwsrdebug")
-           .WithAlias("wwsrd")
+           .Create("wwsrconfigreload")
+           .WithDescription("Mod: Water Weather Simulation Redux\n\nReloads mod config")
            .RequiresPrivilege(Privilege.controlserver)
-           .HandleWith(_ => TextCommandResult.Success(GetDebugInfo(api)));
+           .HandleWith(_ => TextCommandResult.Success(ReloadConfig(api)));
+
+        api.ChatCommands
+           .Create("wwsrchecksnowaccum")
+           .WithDescription("Mod: Water Weather Simulation Redux\n\nReturns debug values related to snowAccum")
+           .RequiresPrivilege(Privilege.controlserver)
+           .HandleWith(_ => TextCommandResult.Success(GetDebugSnowAccumInfo(api)));
+
+        api.ChatCommands
+           .Create("wwsrcheckpos")
+           .WithDescription("Mod: Water Weather Simulation Redux\n\nReturns debug info for the provided position")
+           .RequiresPrivilege(Privilege.controlserver)
+           .WithArgs(new WorldPositionArgParser("pos", api, true))
+           .HandleWith(args => TextCommandResult.Success(GetDebugPositionInfo(api, args)));
     }
 
-    private string GetConfigInfo()
+    private string GetDebugConfigInfo()
     {
-        string message = $"config.FreezingTemperature = {config.FreezingTemperature}"
-                         + $"\nconfig.MeltingTemperature = {config.MeltingTemperature}"
-                         + $"\nconfig.MeasurementType = {config.MeasurementType}"
-                         + $"\nconfig.AverageIntervalHours = {config.AverageIntervalHours}"
-                         + $"\nconfig.SpecificHour = {config.SpecificHour}"
-                         + $"\nconfig.FixSnowAccum = {config.FixSnowAccum}"
-                         + $"\nconfig.RespectSnowAccum = {config.RespectSnowAccum}";
-        LOG.Debug($"[WWSR] GetConfigInfo: {message.Replace("\n", " | ")}");
-        return message;
+        return $"WWSR config:\n{config.ToString().Replace(", ", "\n")}";
     }
 
-    private string GetDebugInfo(ICoreServerAPI api)
+    private string ReloadConfig(ICoreServerAPI api)
+    {
+        LoadConfig(api);
+        return "WWSR config reloaded";
+    }
+
+    private string GetDebugSnowAccumInfo(ICoreAPI api)
     {
         WeatherSimulationSnowAccum snowAccumSystem = GetWeatherSimulationSnowAccumInstance(api);
         string message = $"snowAccumSystem.enabled = {snowAccumSystem.enabled}"
                          + $"\nsnowAccumSystem.ProcessChunks = {snowAccumSystem.ProcessChunks}"
                          + $"\nGlobalConstants.MeltingFreezingEnabled = {GlobalConstants.MeltingFreezingEnabled}"
                          + $"\nsnowAccum = {api.World.Config.TryGetBool("snowAccum")}";
-        LOG.Debug($"[WWSR] GetDebugInfo: {message.Replace("\n", " | ")}");
+
+        LOG.Debug($"[WWSR] SnowAccum debug info: {message.Replace("\n", ", ")}");
         return message;
+    }
+
+    private string GetDebugPositionInfo(ICoreServerAPI api, TextCommandCallingArgs args)
+    {
+        IBlockAccessor blockAccessor = api.World.BlockAccessor;
+
+        Vec3d pos = (Vec3d) args.Parsers[0].GetValue();
+        BlockPos blockPos = new BlockPos(pos.XInt, pos.YInt, pos.ZInt);
+
+        Block block = blockAccessor.GetBlock(blockPos);
+
+        float temperature = GetTemperature(blockPos, blockAccessor);
+
+        int rawRainMapHeight = blockAccessor.GetRainMapHeightAt(blockPos);
+        int mapSizeY = blockAccessor.MapSizeY;
+        int seaLevel = api.World.SeaLevel;
+        int rainMapHeight = GetMapRainHeight(blockPos, blockAccessor, seaLevel);
+
+        string message = $"Block: '{block}'"
+                         + $"\nLocalPosition: '{blockPos.ToLocalPosition(api)}'"
+                         + $"\nGlobalPosition: '{blockPos}'"
+                         + $"\nTemperature: {temperature}"
+                         + $"\nTemperatureMeasurement: '{config.MeasurementType}'"
+                         + $"\nMeltFreezeInfo: '{GetDebugTemperatureInfo(block, temperature)}'"
+                         + $"\nRawRainMapHeight: {rawRainMapHeight}"
+                         + $"\nComputedRainMapHeight: {rainMapHeight}"
+                         + $"\nMapSizeY: {mapSizeY}"
+                         + $"\nSeaLevel: {seaLevel}"
+                         + $"\nRainMapHeightInfo: '{GetDebugRainHeightInfo(blockPos, rainMapHeight)}'";
+
+        LOG.Debug($"[WWSR] Position debug info: {message.Replace("\n", ", ")}");
+        return message;
+    }
+
+    private string GetDebugTemperatureInfo(Block block, float temperature)
+    {
+        if (block.BlockId == waterBlockId)
+        {
+            return temperature < config.FreezingTemperature
+                       ? "Water block below freezing temperature (should freeze on reload)"
+                       : "Water block above freezing temperature";
+        }
+
+        if (block.BlockId == iceBlockId)
+        {
+            return temperature > config.MeltingTemperature
+                       ? "Ice block above melting temperature (should melt on reload)"
+                       : "Ice block below melting temperature";
+        }
+
+        return "Not supported block ID";
+    }
+
+    private string GetDebugRainHeightInfo(BlockPos blockPos, int rainMapHeight)
+    {
+        return blockPos.Y == rainMapHeight
+                   ? "Block is on rain height"
+                   : "Block is NOT on rain height";
     }
 
     // WeatherSimulationSnowAccum.ProcessChunks is not affected by "snowAccum" config in the base game, even though it is used to add/remove snow during chunk updates
@@ -290,10 +373,17 @@ public class WaterWeatherSimulationRedux : ModSystem
     {
         blockPos.X = x;
         blockPos.Z = z;
+        blockPos.Y = GetMapRainHeight(blockPos, bulkBlockAccessor, world.SeaLevel);
+    }
 
-        // Rain map height may return value out of world.
-        int y = bulkBlockAccessor.GetRainMapHeightAt(blockPos);
-        blockPos.Y = y < bulkBlockAccessor.MapSizeY ? y : world.SeaLevel - 1;
+    private int GetMapRainHeight(BlockPos blockPos, IBlockAccessor blockAccessor, int seaLevel)
+    {
+        int rainHeight = blockAccessor.GetRainMapHeightAt(blockPos);
+        if (rainHeight >= blockAccessor.MapSizeY) // Rain map height may return value out of world.
+        {
+            rainHeight = seaLevel - 1;
+        }
+        return rainHeight;
     }
 
     private void ProcessBlock(BlockPos blockPos)
@@ -304,7 +394,8 @@ public class WaterWeatherSimulationRedux : ModSystem
             return;
         }
 
-        float temperature = getTemperature(blockPos);
+        float temperature = GetTemperature(blockPos, bulkBlockAccessor);
+
         if (block.BlockId == waterBlockId && temperature < config.FreezingTemperature)
         {
             bulkBlockAccessor.SetBlock(iceBlockId, blockPos, BlockLayersAccess.Fluid);
@@ -315,37 +406,37 @@ public class WaterWeatherSimulationRedux : ModSystem
         }
     }
 
-    private float getTemperature(BlockPos blockPos)
+    private float GetTemperature(BlockPos blockPos, IBlockAccessor blockAccessor)
     {
         return config.MeasurementType switch
                {
-                   "now" => GetCurrentTemperature(blockPos),
-                   "specific_hour" => GetSpecificHourTemperature(blockPos),
-                   _ => GetDailyAverageTemperature(blockPos)
+                   "now" => GetCurrentTemperature(blockPos, blockAccessor),
+                   "specific_hour" => GetSpecificHourTemperature(blockPos, blockAccessor),
+                   _ => GetDailyAverageTemperature(blockPos, blockAccessor)
                };
     }
 
-    private float GetCurrentTemperature(BlockPos blockPos)
+    private float GetCurrentTemperature(BlockPos blockPos, IBlockAccessor blockAccessor)
     {
-        return bulkBlockAccessor.GetClimateAt(blockPos, EnumGetClimateMode.ForSuppliedDate_TemperatureOnly, world.Calendar.TotalDays).Temperature;
+        return blockAccessor.GetClimateAt(blockPos, EnumGetClimateMode.ForSuppliedDate_TemperatureRainfallOnly, world.Calendar.TotalDays).Temperature;
     }
 
-    private float GetSpecificHourTemperature(BlockPos blockPos)
+    private float GetSpecificHourTemperature(BlockPos blockPos, IBlockAccessor blockAccessor)
     {
         int day = GetCurrentDay();
         double time = GetTime(config.SpecificHour);
 
-        return GetSpecificHourTemperature(blockPos, day, time);
+        return GetSpecificHourTemperature(blockPos, day, time, blockAccessor);
     }
 
-    private float GetDailyAverageTemperature(BlockPos blockPos)
+    private float GetDailyAverageTemperature(BlockPos blockPos, IBlockAccessor blockAccessor)
     {
         int day = GetCurrentDay();
 
-        return GetDailyAverageTemperature(blockPos, day);
+        return GetDailyAverageTemperature(blockPos, day, blockAccessor);
     }
 
-    private float GetDailyAverageTemperature(BlockPos blockPos, int day)
+    private float GetDailyAverageTemperature(BlockPos blockPos, int day, IBlockAccessor blockAccessor)
     {
         double interval = Math.Min(config.AverageIntervalHours, 12);
         int intervalCount = (int) (24 / interval);
@@ -354,15 +445,15 @@ public class WaterWeatherSimulationRedux : ModSystem
         for (int i = 0; i < intervalCount; i++)
         {
             double time = GetTime(interval * i);
-            temperatureValues[i] = GetSpecificHourTemperature(blockPos, day, time);
+            temperatureValues[i] = GetSpecificHourTemperature(blockPos, day, time, blockAccessor);
         }
 
         return temperatureValues.Average();
     }
 
-    private float GetSpecificHourTemperature(BlockPos blockPos, int day, double time)
+    private float GetSpecificHourTemperature(BlockPos blockPos, int day, double time, IBlockAccessor blockAccessor)
     {
-        return bulkBlockAccessor.GetClimateAt(blockPos, EnumGetClimateMode.ForSuppliedDate_TemperatureOnly, day + time).Temperature;
+        return blockAccessor.GetClimateAt(blockPos, EnumGetClimateMode.ForSuppliedDate_TemperatureRainfallOnly, day + time).Temperature;
     }
 
     private int GetCurrentDay()
