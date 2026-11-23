@@ -156,8 +156,6 @@ public class WaterWeatherSimulationRedux : ModSystem
         GlobalConstants.MeltingFreezingEnabled = snowAccum;
 
         LOG.Debug("[WWSR] snowAccum config fix applied");
-
-        GetDebugSnowAccumInfo(api);
     }
 
     public override void StartServerSide(ICoreServerAPI api)
@@ -318,6 +316,8 @@ public class WaterWeatherSimulationRedux : ModSystem
         {
             LOG.Error("[WWSR] Failed to configure snowAccumSystem (WeatherSimulationSnowAccum not found)");
         }
+
+        GetDebugSnowAccumInfo(api); // This logs the debug info
     }
 
     // Using reflection as there doesn't seem to be a "proper" way to access WeatherSimulationSnowAccum instance
