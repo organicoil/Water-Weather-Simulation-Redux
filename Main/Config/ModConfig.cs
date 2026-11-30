@@ -13,6 +13,8 @@ public class ModConfig
     public bool FixSnowAccum { get; set; } = true;
     public bool RespectSnowAccum { get; set; } = true;
 
+    public bool CheckRainHeight { get; set; } = true; 
+
     public override string ToString()
     {
         return $"FreezingTemperature = {FreezingTemperature}"
@@ -21,7 +23,8 @@ public class ModConfig
                + $", AverageIntervalHours = {AverageIntervalHours}"
                + $", SpecificHour = {SpecificHour}"
                + $", FixSnowAccum = {FixSnowAccum}"
-               + $", RespectSnowAccum = {RespectSnowAccum}";
+               + $", RespectSnowAccum = {RespectSnowAccum}"
+               + $", CheckRainHeight = {CheckRainHeight}";
     }
 
 }

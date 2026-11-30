@@ -16,6 +16,11 @@
       "type": "separator",
       "title": "'Snow and ice' (snowAccum) fix",
       "weight": 3.0
+    },
+    {
+      "type": "separator",
+      "title": "Extra",
+      "weight": 4.0
     }
   ],
   "settings": {
@@ -89,6 +94,12 @@
         "name": "RespectSnowAccum",
         "weight": 3.2,
         "comment": "Whether the mod behaviour should be affected by 'Snow and ice' world option, meaning that disabling 'Snow and ice' will also disable ice melt/freeze done by this mod",
+        "default": true
+      },
+      "CHECK_RAIN_HEIGHT": {
+        "name": "CheckRainHeight",
+        "weight": 4.1,
+        "comment": "If true - the mod will check blocks adjacent to rain height (up/down) to verify that it is correct",
         "default": true
       }
     }

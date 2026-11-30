@@ -6,8 +6,8 @@
   "authors": [
     "organicoil"
   ],
-  "description": "Melts ice and freezes water during chunk load. Now with configurable options!",
-  "version": "1.2.1-rc.1",
+  "description": "Provides various improvements and fixes related to water weather behaviors",
+  "version": "1.2.1-rc.2",
   "dependencies": {
     "game": "*"
   }
